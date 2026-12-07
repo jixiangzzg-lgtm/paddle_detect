@@ -46,7 +46,8 @@ paddle_detect/
 │   ├── losses.py               # focal + L1(quad) + GIoU
 │   ├── evaluate.py             # COCO AP 评估
 │   ├── train_v4.py             # V4 训练入口（resume / 存盘 / 评估）
-│   └── predict_v4.py           # V4 单图推理
+│   ├── predict_v4.py           # V4 单图推理
+│   └── export_v4.py            # V4 导出 Paddle 推理模型 / ONNX
 ├── scripts/
 │   ├── train_v4_smoke.sh / train_v4_full.sh / eval_v4.sh / predict_v4.sh
 │   ├── train_l_baseline.sh     # L 训练（容器/裸机自适应）
