@@ -1,0 +1,187 @@
+"""PP-DocLayoutV4 训练主入口（四边形检测头）。
+
+示例：
+    CUDA_VISIBLE_DEVICES=0 python src/train_v4.py --iters 20 --batch-size 2 --pool 64
+    CUDA_VISIBLE_DEVICES=0 python src/train_v4.py --config configs/v4_8cls.yaml \
+        --iters 2000 --save-dir /data/private/jixiang/code/paddle_train_root/output/v4_8cls_run
+"""
+
+import argparse
+import json
+import os
+import random
+import sys
+import time
+
+import numpy as np
+import paddle
+import yaml
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from v4_model import build_v4_model, load_weights  # noqa: E402
+from coco_dataset import CocoQuadDataset  # noqa: E402
+from losses import quad_detr_loss  # noqa: E402
+from evaluate import evaluate  # noqa: E402
+
+DEFAULTS = {
+    "model_dir": "/data/private/jixiang/models/PP-DocLayoutV4_hf",
+    "data_root": ("/data/private/jixiang/data/signet/data2/qwen35_step144986_handwritten_finepdfs_8cls_coco_20260825/"
+                  "coco_format/cleaned_text_handwritten_8cls_full_20260903_094433"),
+    "num_classes": 8,
+    "iters": 2000,
+    "batch_size": 4,
+    "lr": 5e-5,
+    "weight_decay": 1e-4,
+    "clip_norm": 0.1,
+    "pool": 1024,
+    "flip_prob": 0.0,
+    "seed": 0,
+    "save_dir": "/data/private/jixiang/code/paddle_train_root/output/v4_8cls_run",
+    "save_every": 0,
+    "eval_every": 0,
+    "eval_images": 100,
+    "empty_cache_every": 200,
+    "log_every": 20,
+    "resume": None,
+    "device": "gpu",
+}
+
+
+def parse_args():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--model-dir")
+    ap.add_argument("--data-root")
+    ap.add_argument("--num-classes", type=int)
+    ap.add_argument("--iters", type=int)
+    ap.add_argument("--batch-size", type=int)
+    ap.add_argument("--lr", type=float)
+    ap.add_argument("--weight-decay", type=float)
+    ap.add_argument("--clip-norm", type=float)
+    ap.add_argument("--pool", type=int)
+    ap.add_argument("--flip-prob", type=float)
+    ap.add_argument("--seed", type=int)
+    ap.add_argument("--save-dir")
+    ap.add_argument("--save-every", type=int)
+    ap.add_argument("--eval-every", type=int)
+    ap.add_argument("--eval-images", type=int)
+    ap.add_argument("--empty-cache-every", type=int)
+    ap.add_argument("--log-every", type=int)
+    ap.add_argument("--resume")
+    ap.add_argument("--device")
+    return ap.parse_args()
+
+
+def resolve(args):
+    cfg = {}
+    if args.config:
+        cfg = (yaml.safe_load(open(args.config)) or {}).get("train", {}) or {}
+    out = dict(DEFAULTS)
+    out.update(cfg)
+    for k in DEFAULTS:
+        v = getattr(args, k.replace("-", "_"), None)
+        if v is not None:
+            out[k] = v
+    return out
+
+
+def save_ckpt(path, net, opt, it, cfg):
+    paddle.save({"model": net.state_dict(), "optimizer": opt.state_dict(),
+                 "iter": it, "config": cfg}, path)
+    print(f"saved {path}", flush=True)
+
+
+def main():
+    args = parse_args()
+    cfg = resolve(args)
+    os.makedirs(cfg["save_dir"], exist_ok=True)
+    paddle.disable_static()
+    paddle.set_device(cfg["device"])
+    print("config:", json.dumps(cfg, ensure_ascii=False), flush=True)
+
+    model = build_v4_model(cfg["model_dir"], cfg["num_classes"])
+    net = model.model
+    net.train()
+
+    ds = CocoQuadDataset(cfg["data_root"], split="train", size=800,
+                         pool=cfg["pool"], seed=cfg["seed"],
+                         flip_prob=cfg["flip_prob"])
+    print(f"train pool={len(ds)}", flush=True)
+    if len(ds) == 0:
+        raise RuntimeError("训练集为空，请检查 data_root")
+
+    opt = paddle.optimizer.AdamW(learning_rate=cfg["lr"],
+                                 weight_decay=cfg["weight_decay"],
+                                 parameters=net.parameters())
+    start_it = 0
+    if cfg["resume"]:
+        state = paddle.load(cfg["resume"])
+        net.set_state_dict(state["model"])
+        if "optimizer" in state:
+            try:
+                opt.set_state_dict(state["optimizer"])
+            except Exception as e:  # 优化器结构变化时允许只恢复模型
+                print("skip optimizer state:", e, flush=True)
+        start_it = int(state.get("iter", 0))
+        print(f"resumed from {cfg['resume']} @ iter {start_it}", flush=True)
+
+    log_path = os.path.join(cfg["save_dir"], "train_log.jsonl")
+    log_f = open(log_path, "a")
+    rng = random.Random(cfg["seed"] + start_it)
+    t0 = time.time()
+    losses = []
+    for it in range(start_it + 1, cfg["iters"] + 1):
+        x_np, gts = ds.sample(cfg["batch_size"], rng)
+        x = paddle.to_tensor(x_np.astype(np.float32) / 255.0)
+        out = net(x)
+        loss, stats = quad_detr_loss(out, gts)
+        lv = float(loss.numpy())
+        if not np.isfinite(lv):
+            opt.clear_grad()
+            print(f"iter {it} non-finite loss, skip", flush=True)
+            continue
+        loss.backward()
+        paddle.nn.utils.clip_grad_norm_(net.parameters(), cfg["clip_norm"])
+        opt.step()
+        opt.clear_grad()
+        losses.append(lv)
+
+        if it % cfg["log_every"] == 0 or it == start_it + 1:
+            rec = {"iter": it, "loss": round(lv, 4), **{k: round(v, 4) for k, v in stats.items()},
+                   "secs": round(time.time() - t0, 1)}
+            print(json.dumps(rec, ensure_ascii=False), flush=True)
+            log_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            log_f.flush()
+
+        if cfg["empty_cache_every"] and it % cfg["empty_cache_every"] == 0:
+            paddle.device.cuda.empty_cache()
+
+        if cfg["eval_every"] and it % cfg["eval_every"] == 0:
+            metrics = evaluate(model, cfg["data_root"], cfg["eval_images"])
+            print(json.dumps({"iter": it, "eval": metrics}, ensure_ascii=False), flush=True)
+            log_f.write(json.dumps({"iter": it, "eval": metrics}, ensure_ascii=False) + "\n")
+            log_f.flush()
+
+        if cfg["save_every"] and it % cfg["save_every"] == 0:
+            save_ckpt(os.path.join(cfg["save_dir"], f"iter_{it:07d}.pdparams"), net, opt, it, cfg)
+
+    last_path = os.path.join(cfg["save_dir"], "last.pdparams")
+    save_ckpt(last_path, net, opt, cfg["iters"], cfg)
+
+    summary = {"iters": cfg["iters"], "loss_first": losses[0] if losses else None,
+               "loss_last": losses[-1] if losses else None,
+               "loss_avg_last50": float(np.mean(losses[-50:])) if losses else None,
+               "secs": round(time.time() - t0, 1),
+               "last_weights": last_path}
+    if cfg["eval_images"]:
+        summary["eval"] = evaluate(model, cfg["data_root"], cfg["eval_images"])
+    with open(os.path.join(cfg["save_dir"], "summary.json"), "w") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+    log_f.close()
+    print("summary:", json.dumps(summary, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()

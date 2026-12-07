@@ -1,0 +1,13 @@
+# V4 自建训练环境（服务 6 上已装在 envs/paddlex38）
+# 注意：Paddle 版本需与 PaddleX 3.8 匹配；服务 6 实测 Paddle 3.0.0 可用。
+paddlepaddle-gpu==3.0.0
+paddlex==3.8.0
+
+# safetensors 0.7.0 才支持 framework="paddle"，0.6.x 会报 framework paddle is invalid
+safetensors==0.7.0
+
+numpy
+opencv-python
+scipy
+pycocotools
+PyYAML

@@ -1,0 +1,28 @@
+# V4 自建训练默认超参（只保留四边形检测头）
+train:
+  model_dir: /data/private/jixiang/models/PP-DocLayoutV4_hf
+  data_root: /data/private/jixiang/data/signet/data2/qwen35_step144986_handwritten_finepdfs_8cls_coco_20260825/coco_format/cleaned_text_handwritten_8cls_full_20260903_094433
+  num_classes: 8
+
+  iters: 2000
+  batch_size: 4
+  lr: 0.00005
+  weight_decay: 0.0001
+  clip_norm: 0.1
+
+  # 预加载到内存的训练图数量；越大越耗内存
+  pool: 1024
+  # 水平翻转增强概率（0 表示关闭）
+  flip_prob: 0.5
+  seed: 0
+
+  save_dir: /data/private/jixiang/code/paddle_train_root/output/v4_8cls_run
+  # 每 N iter 存一次 iter_XXXXXXX.pdparams（0 关闭）；长跑建议 500
+  save_every: 500
+  # 每 N iter 评估一次（0 关闭）
+  eval_every: 0
+  eval_images: 100
+  # 每 N iter 清理一次显存缓存
+  empty_cache_every: 100
+  log_every: 20
+  device: gpu

@@ -1,0 +1,26 @@
+# 训练产物 / 日志 / 权重
+output/
+outputs/
+runs/
+logs/
+*.log
+*.jsonl
+*.pdparams
+*.pdopt
+*.pdema
+*.onnx
+*.pdmodel
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

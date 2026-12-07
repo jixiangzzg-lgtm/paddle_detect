@@ -1,0 +1,15 @@
+.git
+.gitignore
+__pycache__/
+*.py[cod]
+*.pdparams
+*.pdopt
+*.onnx
+output/
+outputs/
+runs/
+logs/
+*.log
+*.jsonl
+docs/*.pdf
+.DS_Store
