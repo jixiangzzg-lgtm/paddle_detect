@@ -171,11 +171,16 @@ def main():
     if cfg["resume"]:
         state = paddle.load(cfg["resume"])
         net.set_state_dict(state["model"])
-        if "optimizer" in state:
+        ckpt_cfg = state.get("config", {}) or {}
+        prev_freeze = ckpt_cfg.get("freeze", cfg["freeze"])
+        # 冻结配置变化时（如 backbone 解冻）优化器参数集合不同，不能恢复优化器状态
+        if "optimizer" in state and prev_freeze == cfg["freeze"]:
             try:
                 opt.set_state_dict(state["optimizer"])
             except Exception as e:  # 优化器结构变化时允许只恢复模型
                 print("skip optimizer state:", e, flush=True)
+        else:
+            print(f"skip optimizer state: freeze changed {prev_freeze} -> {cfg['freeze']}", flush=True)
         start_it = int(state.get("iter", 0))
         print(f"resumed from {cfg['resume']} @ iter {start_it}", flush=True)
 
