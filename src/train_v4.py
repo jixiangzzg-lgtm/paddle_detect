@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from v4_model import build_v4_model, load_weights  # noqa: E402
+from v4_aux import install_aux  # noqa: E402
 from coco_dataset import CocoQuadDataset  # noqa: E402
 from losses import quad_detr_loss  # noqa: E402
 from evaluate import evaluate  # noqa: E402
@@ -71,6 +72,7 @@ DEFAULTS = {
     "weight_decay": 1e-4,
     "clip_norm": 0.1,
     "freeze": "none",
+    "aux_loss": False,
     "warmup_iters": 0,
     "pool": 1024,
     "flip_prob": 0.0,
@@ -100,6 +102,8 @@ def parse_args():
     ap.add_argument("--clip-norm", type=float)
     ap.add_argument("--freeze", choices=["none", "backbone", "backbone_encoder", "heads_only"])
     ap.add_argument("--warmup-iters", type=int, help="前 N iter 线性 warmup")
+    ap.add_argument("--aux-loss", action="store_true", default=None,
+                    help="启用 encoder/逐层 aux loss + 参考点 detach")
     ap.add_argument("--pool", type=int)
     ap.add_argument("--flip-prob", type=float)
     ap.add_argument("--seed", type=int)
@@ -143,6 +147,8 @@ def main():
 
     model = build_v4_model(cfg["model_dir"], cfg["num_classes"])
     net = model.model
+    if cfg["aux_loss"]:
+        install_aux(net)
     net.train()
     apply_freeze(net, cfg["freeze"])
     trainable = [p for p in net.parameters() if not p.stop_gradient]

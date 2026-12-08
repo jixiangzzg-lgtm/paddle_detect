@@ -13,6 +13,8 @@ train:
   clip_norm: 0.1
   # none | backbone | backbone_encoder | heads_only（freeze-head 验证用）
   freeze: none
+  # encoder/逐层 aux loss + 参考点 detach
+  aux_loss: false
   # 线性 warmup 的 iter 数（0 关闭）
   warmup_iters: 0
 

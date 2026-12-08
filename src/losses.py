@@ -1,4 +1,7 @@
-"""V4 四边形检测头的 loss：sigmoid focal + L1(quad) + GIoU(外包矩形)。"""
+"""V4 四边形检测头的 loss：sigmoid focal + 矩形 L1 + GIoU。
+
+支持 aux loss（encoder + decoder 每层），由 v4_aux.install_aux 提供额外输出。
+"""
 
 import numpy as np
 import paddle
@@ -11,6 +14,8 @@ LOSS_QUAD_WEIGHT = 5.0
 LOSS_GIOU_WEIGHT = 2.0
 FOCAL_ALPHA = 0.25
 FOCAL_GAMMA = 2.0
+AUX_WEIGHT = 0.5
+ENC_WEIGHT = 0.5
 
 
 def _quad_rect(quad):
@@ -23,19 +28,10 @@ def _quad_rect(quad):
     ], -1)
 
 
-def quad_detr_loss(out, gts):
-    """计算一个 batch 的总 loss。
-
-    Args:
-        out: 模型 forward 的输出 dict（logits / pred_boxes）。
-        gts: 长度 B 的 list，每项 [G,5] = [x1,y1,x2,y2,cls_idx]（归一化）。
-    Returns:
-        (loss, stats) —— stats 为 python float 字典，便于日志。
-    """
+def _loss_one(logits, pred, gts):
+    """对一组 (logits, pred_boxes) 计算 loss 与统计量。"""
     from quads import boxes_to_quads
 
-    logits = out["logits"]                       # [B,Q,C] raw
-    pred = out["pred_boxes"]                     # [B,Q,10] 模型已输出 sigmoid 空间四边形
     B, Q, C = logits.shape
     logits_np, pred_np = logits.numpy(), pred.numpy()
 
@@ -80,4 +76,26 @@ def quad_detr_loss(out, gts):
         "iou": float(giou_paddle(pred_r.detach(), gt_r_pos).mean().numpy()),
         "num_pos": int(num_pos),
     }
+    return loss, stats
+
+
+def quad_detr_loss(out, gts):
+    """主 loss +（可选）encoder/逐层 aux loss。"""
+    loss, stats = _loss_one(out["logits"], out["pred_boxes"], gts)
+
+    if out.get("aux"):
+        aux_losses = []
+        for i, a in enumerate(out["aux"]):
+            l_i, s_i = _loss_one(a["logits"], a["pred_boxes"], gts)
+            aux_losses.append(l_i)
+            stats[f"aux{i}"] = round(float(l_i.numpy()), 4)
+        aux = paddle.stack(aux_losses).mean()
+        loss = loss + AUX_WEIGHT * aux
+        stats["aux"] = float(aux.numpy())
+
+    if out.get("enc_logits") is not None:
+        l_e, s_e = _loss_one(out["enc_logits"], out["enc_boxes"], gts)
+        loss = loss + ENC_WEIGHT * l_e
+        stats["enc"] = float(l_e.numpy())
+
     return loss, stats
