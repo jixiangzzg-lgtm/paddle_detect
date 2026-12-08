@@ -76,6 +76,7 @@ DEFAULTS = {
     "warmup_iters": 0,
     "pool": 1024,
     "flip_prob": 0.0,
+    "distort_prob": 0.0,
     "seed": 0,
     "save_dir": "/data/private/jixiang/code/paddle_train_root/output/v4_8cls_run",
     "save_every": 0,
@@ -106,6 +107,7 @@ def parse_args():
                     help="启用 encoder/逐层 aux loss + 参考点 detach")
     ap.add_argument("--pool", type=int)
     ap.add_argument("--flip-prob", type=float)
+    ap.add_argument("--distort-prob", type=float)
     ap.add_argument("--seed", type=int)
     ap.add_argument("--save-dir")
     ap.add_argument("--save-every", type=int)
@@ -156,7 +158,8 @@ def main():
 
     ds = CocoQuadDataset(cfg["data_root"], split="train", size=800,
                          pool=cfg["pool"], seed=cfg["seed"],
-                         flip_prob=cfg["flip_prob"])
+                         flip_prob=cfg["flip_prob"],
+                         distort_prob=cfg["distort_prob"])
     print(f"train pool={len(ds)}", flush=True)
     if len(ds) == 0:
         raise RuntimeError("训练集为空，请检查 data_root")

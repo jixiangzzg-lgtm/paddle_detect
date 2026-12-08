@@ -14,12 +14,13 @@ import numpy as np
 
 class CocoQuadDataset:
     def __init__(self, data_root, split="train", size=800, pool=0, seed=0,
-                 flip_prob=0.0, anno_name=None):
+                 flip_prob=0.0, distort_prob=0.0, anno_name=None):
         self.data_root = data_root
         self.size = size
         self.split = split
         self.seed = seed
         self.flip_prob = flip_prob
+        self.distort_prob = distort_prob
         anno = anno_name or f"instance_{split}.json"
         anno_path = os.path.join(data_root, "annotations", anno)
         d = json.load(open(anno_path))
@@ -85,6 +86,11 @@ class CocoQuadDataset:
                 x1, x2 = gt[:, 0].copy(), gt[:, 2].copy()
                 gt[:, 0] = 1.0 - x2
                 gt[:, 2] = 1.0 - x1
+            if self.distort_prob > 0 and rng.random() < self.distort_prob:
+                # 亮度/对比度扰动（不改框）
+                alpha = rng.uniform(0.8, 1.2)
+                beta = rng.uniform(-20, 20)
+                img = np.clip(img.astype(np.float32) * alpha + beta, 0, 255).astype(np.uint8)
             xs.append(img.transpose(2, 0, 1))
             gts.append(gt)
         return np.stack(xs), gts

@@ -22,6 +22,8 @@ train:
   pool: 1024
   # 水平翻转增强概率（0 表示关闭）
   flip_prob: 0.5
+  # 亮度/对比度扰动概率（0 表示关闭）
+  distort_prob: 0.3
   seed: 0
 
   save_dir: /data/private/jixiang/code/paddle_train_root/output/v4_8cls_run
