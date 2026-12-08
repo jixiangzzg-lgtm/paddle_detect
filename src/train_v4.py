@@ -32,6 +32,7 @@ DEFAULTS = {
     "num_classes": 8,
     "iters": 2000,
     "batch_size": 4,
+    "accum_steps": 1,
     "lr": 5e-5,
     "weight_decay": 1e-4,
     "clip_norm": 0.1,
@@ -57,6 +58,7 @@ def parse_args():
     ap.add_argument("--num-classes", type=int)
     ap.add_argument("--iters", type=int)
     ap.add_argument("--batch-size", type=int)
+    ap.add_argument("--accum-steps", type=int, help="梯度累积步数，等效 batch = batch_size * accum_steps")
     ap.add_argument("--lr", type=float)
     ap.add_argument("--weight-decay", type=float)
     ap.add_argument("--clip-norm", type=float)
@@ -133,23 +135,36 @@ def main():
     t0 = time.time()
     losses = []
     for it in range(start_it + 1, cfg["iters"] + 1):
-        x_np, gts = ds.sample(cfg["batch_size"], rng)
-        x = paddle.to_tensor(x_np.astype(np.float32) / 255.0)
-        out = net(x)
-        loss, stats = quad_detr_loss(out, gts)
-        lv = float(loss.numpy())
-        if not np.isfinite(lv):
+        accum = max(1, int(cfg["accum_steps"]))
+        opt.clear_grad()
+        lv = 0.0
+        stats = {}
+        ok = True
+        for _ in range(accum):
+            x_np, gts = ds.sample(cfg["batch_size"], rng)
+            x = paddle.to_tensor(x_np.astype(np.float32) / 255.0)
+            out = net(x)
+            loss, st = quad_detr_loss(out, gts)
+            part = float(loss.numpy())
+            if not np.isfinite(part):
+                ok = False
+                break
+            (loss / accum).backward()
+            lv += part / accum
+            stats = st
+        if not ok:
             opt.clear_grad()
             print(f"iter {it} non-finite loss, skip", flush=True)
             continue
-        loss.backward()
         paddle.nn.utils.clip_grad_norm_(net.parameters(), cfg["clip_norm"])
         opt.step()
         opt.clear_grad()
         losses.append(lv)
 
         if it % cfg["log_every"] == 0 or it == start_it + 1:
-            rec = {"iter": it, "loss": round(lv, 4), **{k: round(v, 4) for k, v in stats.items()},
+            rec = {"iter": it, "loss": round(lv, 4),
+                   "eff_batch": cfg["batch_size"] * accum,
+                   **{k: round(v, 4) for k, v in stats.items()},
                    "secs": round(time.time() - t0, 1)}
             print(json.dumps(rec, ensure_ascii=False), flush=True)
             log_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
