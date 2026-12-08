@@ -25,7 +25,7 @@ def predict(image_path, model, labels, score_thr=0.5, size=800, max_dets=100):
     x = cv2.resize(img, (size, size)).astype(np.float32) / 255.0
     out = model.model(paddle.to_tensor(x.transpose(2, 0, 1)[None]))
     prob = F.sigmoid(out["logits"])[0].numpy()
-    quad = F.sigmoid(out["pred_boxes"])[0].numpy()
+    quad = out["pred_boxes"][0].numpy()
     rect = quad_to_rect(quad)
     dets = []
     for c in range(prob.shape[1]):

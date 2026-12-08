@@ -35,7 +35,7 @@ def quad_detr_loss(out, gts):
     from quads import boxes_to_quads
 
     logits = out["logits"]                       # [B,Q,C] raw
-    pred = F.sigmoid(out["pred_boxes"])          # [B,Q,10] sigmoid 空间
+    pred = out["pred_boxes"]                     # [B,Q,10] 模型已输出 sigmoid 空间四边形
     B, Q, C = logits.shape
     logits_np, pred_np = logits.numpy(), pred.numpy()
 
