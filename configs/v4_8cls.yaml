@@ -11,6 +11,8 @@ train:
   lr: 0.00005
   weight_decay: 0.0001
   clip_norm: 0.1
+  # none | backbone | backbone_encoder | heads_only（freeze-head 验证用）
+  freeze: none
 
   # 预加载到内存的训练图数量；越大越耗内存
   pool: 1024

@@ -25,6 +25,40 @@ from coco_dataset import CocoQuadDataset  # noqa: E402
 from losses import quad_detr_loss  # noqa: E402
 from evaluate import evaluate  # noqa: E402
 
+def apply_freeze(net, mode):
+    """冻结部分模块，用于 freeze-head 验证。
+
+    mode: none | backbone | backbone_encoder | heads_only
+      - backbone: 只训 backbone 以外
+      - backbone_encoder: 再冻结 encoder 及其输入投影/分类头
+      - heads_only: 再冻结 decoder 层，只保留 decoder 的 class/bbox 头可训
+    """
+    if mode == "none":
+        return
+
+    def freeze(mod):
+        for p in mod.parameters():
+            p.stop_gradient = True
+        mod.eval()
+
+    if mode in ("backbone", "backbone_encoder", "heads_only"):
+        freeze(net.backbone)
+    if mode in ("backbone_encoder", "heads_only"):
+        for name in ("encoder_input_proj", "encoder", "enc_output",
+                     "enc_score_head", "enc_bbox_head"):
+            mod = getattr(net, name, None)
+            if mod is not None:
+                freeze(mod)
+    if mode == "heads_only":
+        for layer in net.decoder.layers:
+            freeze(layer)
+        freeze(net.decoder.query_pos_head)
+        for name in ("decoder_input_proj", "denoising_class_embed"):
+            mod = getattr(net, name, None)
+            if mod is not None:
+                freeze(mod)
+
+
 DEFAULTS = {
     "model_dir": "/data/private/jixiang/models/PP-DocLayoutV4_hf",
     "data_root": ("/data/private/jixiang/data/signet/data2/qwen35_step144986_handwritten_finepdfs_8cls_coco_20260825/"
@@ -36,6 +70,7 @@ DEFAULTS = {
     "lr": 5e-5,
     "weight_decay": 1e-4,
     "clip_norm": 0.1,
+    "freeze": "none",
     "pool": 1024,
     "flip_prob": 0.0,
     "seed": 0,
@@ -62,6 +97,7 @@ def parse_args():
     ap.add_argument("--lr", type=float)
     ap.add_argument("--weight-decay", type=float)
     ap.add_argument("--clip-norm", type=float)
+    ap.add_argument("--freeze", choices=["none", "backbone", "backbone_encoder", "heads_only"])
     ap.add_argument("--pool", type=int)
     ap.add_argument("--flip-prob", type=float)
     ap.add_argument("--seed", type=int)
@@ -106,6 +142,9 @@ def main():
     model = build_v4_model(cfg["model_dir"], cfg["num_classes"])
     net = model.model
     net.train()
+    apply_freeze(net, cfg["freeze"])
+    trainable = [p for p in net.parameters() if not p.stop_gradient]
+    print(f"freeze={cfg['freeze']} trainable_params={sum(int(p.numel()) for p in trainable)}", flush=True)
 
     ds = CocoQuadDataset(cfg["data_root"], split="train", size=800,
                          pool=cfg["pool"], seed=cfg["seed"],
@@ -116,7 +155,7 @@ def main():
 
     opt = paddle.optimizer.AdamW(learning_rate=cfg["lr"],
                                  weight_decay=cfg["weight_decay"],
-                                 parameters=net.parameters())
+                                 parameters=trainable)
     start_it = 0
     if cfg["resume"]:
         state = paddle.load(cfg["resume"])
