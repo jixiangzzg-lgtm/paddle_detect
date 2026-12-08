@@ -65,13 +65,11 @@ def quad_detr_loss(out, gts):
     loss_cls = (alpha_t * (1.0 - pt) ** FOCAL_GAMMA * ce).sum() / num_pos
 
     pred_pos = pred[paddle.to_tensor(pos_b), paddle.to_tensor(pos_q)]
-    gt_pos = paddle.to_tensor(np.concatenate(
-        [gt_quads[b][cols] for b, (rows, cols) in enumerate(matches) if len(rows)], 0))
-    loss_l1 = paddle.abs(pred_pos - gt_pos).sum(-1).mean()
-
     pred_r = _quad_rect(pred_pos)
     gt_r_pos = paddle.to_tensor(np.concatenate(
         [gt_rects[b][cols] for b, (rows, cols) in enumerate(matches) if len(rows)], 0))
+    # 框回归在矩形空间做 L1，避免 10 维 corner-offset 在 sigmoid 饱和区梯度病态
+    loss_l1 = paddle.abs(pred_r - gt_r_pos).sum(-1).mean()
     loss_giou = (1.0 - giou_paddle(pred_r, gt_r_pos)).mean()
 
     loss = loss_cls + LOSS_QUAD_WEIGHT * loss_l1 + LOSS_GIOU_WEIGHT * loss_giou

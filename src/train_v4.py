@@ -71,6 +71,7 @@ DEFAULTS = {
     "weight_decay": 1e-4,
     "clip_norm": 0.1,
     "freeze": "none",
+    "warmup_iters": 0,
     "pool": 1024,
     "flip_prob": 0.0,
     "seed": 0,
@@ -98,6 +99,7 @@ def parse_args():
     ap.add_argument("--weight-decay", type=float)
     ap.add_argument("--clip-norm", type=float)
     ap.add_argument("--freeze", choices=["none", "backbone", "backbone_encoder", "heads_only"])
+    ap.add_argument("--warmup-iters", type=int, help="前 N iter 线性 warmup")
     ap.add_argument("--pool", type=int)
     ap.add_argument("--flip-prob", type=float)
     ap.add_argument("--seed", type=int)
@@ -174,6 +176,10 @@ def main():
     t0 = time.time()
     losses = []
     for it in range(start_it + 1, cfg["iters"] + 1):
+        if cfg["warmup_iters"] and it <= cfg["warmup_iters"]:
+            opt.set_lr(cfg["lr"] * it / cfg["warmup_iters"])
+        elif cfg["warmup_iters"] and it == cfg["warmup_iters"] + 1:
+            opt.set_lr(cfg["lr"])
         accum = max(1, int(cfg["accum_steps"]))
         opt.clear_grad()
         lv = 0.0

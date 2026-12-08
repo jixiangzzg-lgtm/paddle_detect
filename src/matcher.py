@@ -20,10 +20,12 @@ def match_image(pred_quad, pred_prob, gt_quads, gt_rects, gt_cls):
     Returns:
         (rows, cols) 匹配的 query / GT 下标。
     """
-    q_cost = np.abs(pred_quad[:, None, :] - gt_quads[None, :, :]).mean(-1) * MATCH_QUAD_WEIGHT
-    r_cost = (1.0 - giou_np(quad_to_rect(pred_quad)[:, None, :], gt_rects[None, :, :])) * MATCH_GIOU_WEIGHT
+    pred_r = quad_to_rect(pred_quad)
+    gt_r = quad_to_rect(gt_quads)
+    r_l1_cost = np.abs(pred_r[:, None, :] - gt_r[None, :, :]).mean(-1) * MATCH_QUAD_WEIGHT
+    r_cost = (1.0 - giou_np(pred_r[:, None, :], gt_rects[None, :, :])) * MATCH_GIOU_WEIGHT
     c_cost = -pred_prob[:, gt_cls] * MATCH_CLASS_WEIGHT
-    cost = q_cost + r_cost + c_cost
+    cost = r_l1_cost + r_cost + c_cost
     cost = np.nan_to_num(cost, nan=1e6, posinf=1e6, neginf=1e6)
     rows, cols = linear_sum_assignment(cost)
     return rows, cols

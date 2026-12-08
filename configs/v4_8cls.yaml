@@ -13,6 +13,8 @@ train:
   clip_norm: 0.1
   # none | backbone | backbone_encoder | heads_only（freeze-head 验证用）
   freeze: none
+  # 线性 warmup 的 iter 数（0 关闭）
+  warmup_iters: 0
 
   # 预加载到内存的训练图数量；越大越耗内存
   pool: 1024
