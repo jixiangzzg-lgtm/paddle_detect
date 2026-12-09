@@ -1,6 +1,7 @@
 """V4 四边形检测头的 loss：sigmoid focal + 矩形 L1 + GIoU。
 
 支持 aux loss（encoder + decoder 每层），由 v4_aux.install_aux 提供额外输出。
+为降低 CPU 匹配开销，aux/encoder 复用主输出的 Hungarian 匹配结果（每步只匹配一次）。
 """
 
 import numpy as np
@@ -8,7 +9,7 @@ import paddle
 import paddle.nn.functional as F
 
 from matcher import match_batch
-from quads import giou_paddle
+from quads import boxes_to_quads, giou_paddle
 
 LOSS_QUAD_WEIGHT = 5.0
 LOSS_GIOU_WEIGHT = 2.0
@@ -28,19 +29,24 @@ def _quad_rect(quad):
     ], -1)
 
 
-def _loss_one(logits, pred, gts):
-    """对一组 (logits, pred_boxes) 计算 loss 与统计量。"""
-    from quads import boxes_to_quads
-
-    B, Q, C = logits.shape
-    logits_np, pred_np = logits.numpy(), pred.numpy()
-
+def _gt_arrays(gts):
     gt_quads = [boxes_to_quads(g[:, :4]) for g in gts]
     gt_rects = [g[:, :4] for g in gts]
     gt_cls = [g[:, 4].astype(np.int64) for g in gts]
+    return gt_quads, gt_rects, gt_cls
 
-    prob_np = 1.0 / (1.0 + np.exp(-logits_np))
-    matches = match_batch(pred_np, prob_np, gt_quads, gt_rects, gt_cls)
+
+def _match(logits, pred, gts):
+    """对主输出做一次 Hungarian 匹配，返回 matches 与 GT 数组。"""
+    gt_quads, gt_rects, gt_cls = _gt_arrays(gts)
+    prob_np = 1.0 / (1.0 + np.exp(-logits.numpy()))
+    matches = match_batch(pred.numpy(), prob_np, gt_quads, gt_rects, gt_cls)
+    return matches, gt_rects, gt_cls
+
+
+def _loss_one(logits, pred, gts, matches, gt_rects, gt_cls):
+    """对一组 (logits, pred_boxes) 计算 loss 与统计量（复用给定匹配）。"""
+    B, Q, C = logits.shape
 
     tgt = np.zeros((B, Q, C), dtype=np.float32)
     pos_b, pos_q = [], []
@@ -80,13 +86,14 @@ def _loss_one(logits, pred, gts):
 
 
 def quad_detr_loss(out, gts):
-    """主 loss +（可选）encoder/逐层 aux loss。"""
-    loss, stats = _loss_one(out["logits"], out["pred_boxes"], gts)
+    """主 loss +（可选）encoder/逐层 aux loss；aux 复用主输出的匹配。"""
+    matches, gt_rects, gt_cls = _match(out["logits"], out["pred_boxes"], gts)
+    loss, stats = _loss_one(out["logits"], out["pred_boxes"], gts, matches, gt_rects, gt_cls)
 
     if out.get("aux"):
         aux_losses = []
         for i, a in enumerate(out["aux"]):
-            l_i, s_i = _loss_one(a["logits"], a["pred_boxes"], gts)
+            l_i, _ = _loss_one(a["logits"], a["pred_boxes"], gts, matches, gt_rects, gt_cls)
             aux_losses.append(l_i)
             stats[f"aux{i}"] = round(float(l_i.numpy()), 4)
         aux = paddle.stack(aux_losses).mean()
@@ -94,7 +101,7 @@ def quad_detr_loss(out, gts):
         stats["aux"] = float(aux.numpy())
 
     if out.get("enc_logits") is not None:
-        l_e, s_e = _loss_one(out["enc_logits"], out["enc_boxes"], gts)
+        l_e, _ = _loss_one(out["enc_logits"], out["enc_boxes"], gts, matches, gt_rects, gt_cls)
         loss = loss + ENC_WEIGHT * l_e
         stats["enc"] = float(l_e.numpy())
 
